@@ -17,6 +17,11 @@ type UserPage struct {
 	NextCursor *int   `json:"next_cursor"`
 }
 
+type UserAuth struct {
+	User      User   `json:"user"`
+	AuthToken string `json:"auth_token"`
+}
+
 type UserPatch struct {
 	Login    *string
 	Password *string

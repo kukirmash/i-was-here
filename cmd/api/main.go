@@ -13,7 +13,6 @@ import (
 	"github.com/kukirmash/i-was-here/internal/service"
 )
 
-// TODO: slog
 func main() {
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{
 		Level: slog.LevelDebug,
@@ -22,6 +21,8 @@ func main() {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+
+	serviceCfg := service.NewConfigMust()
 
 	postgresCfg := repository.NewConfigMust()
 	connPool, err := repository.NewConnectionPool(ctx, postgresCfg)
@@ -32,7 +33,7 @@ func main() {
 	defer connPool.Close()
 
 	r := repository.NewUserRepository(connPool)
-	s := service.NewUserService(r)
+	s := service.NewUserService(r, serviceCfg)
 	h := handler.NewUserHandler(s, logger)
 
 	mux := http.NewServeMux()

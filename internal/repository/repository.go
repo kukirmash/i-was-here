@@ -117,6 +117,33 @@ func (r *UserRepository) GetByID(ctx context.Context, id int) (models.User, erro
 }
 
 // ------------------------------------------------------------------------
+func (r *UserRepository) GetByLogin(ctx context.Context, login string) (models.User, error) {
+	query := `
+	SELECT id, version, login, password, created_at
+	FROM iwh.users
+	WHERE iwh.users.login = $1`
+
+	row := r.pool.QueryRow(ctx, query, login)
+
+	var user models.User
+	err := row.Scan(
+		&user.ID,
+		&user.Version,
+		&user.Login,
+		&user.Password,
+		&user.CreatedAt,
+	)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return models.User{}, fmt.Errorf("get user: %w", apperr.ErrNotFound)
+		}
+		return models.User{}, fmt.Errorf("scan user: %w", err)
+	}
+
+	return user, nil
+}
+
+// ------------------------------------------------------------------------
 func (r *UserRepository) Update(ctx context.Context, id int, user models.User) (models.User, error) {
 	query := `
 	UPDATE iwh.users

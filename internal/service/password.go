@@ -3,6 +3,7 @@ package service
 import (
 	"fmt"
 
+	"github.com/kukirmash/i-was-here/internal/apperr"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -10,7 +11,7 @@ import (
 // 1. Вызываем при регистрации или смене пароля
 func HashPassword(password string) (string, error) {
 	if len(password) > 72 {
-		return "", fmt.Errorf("password longer than 72 bytes")
+		return "", fmt.Errorf("password longer than 72 bytes: %w", apperr.ErrPasswordTooLong)
 	}
 
 	// занимает ~50-70 мс
