@@ -26,6 +26,39 @@ class User {
       createdAt: DateTime.parse(createdAt as String),
     );
   }
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'id': id,
+        'version': version,
+        'login': login,
+        'created_at': createdAt.toIso8601String(),
+      };
+}
+
+/// Ответ `POST /auth/register` и `POST /auth/login`: пользователь и его JWT.
+class UserAuth {
+  const UserAuth({required this.user, required this.authToken});
+
+  final User user;
+
+  /// JWT для заголовка `Authorization: Bearer <auth_token>`.
+  final String authToken;
+
+  factory UserAuth.fromJson(Map<String, dynamic> json) {
+    final user = json['user'];
+    return UserAuth(
+      user: User.fromJson(
+        user is Map<String, dynamic> ? user : const <String, dynamic>{},
+      ),
+      authToken: json['auth_token'] as String? ?? '',
+    );
+  }
+
+  /// Сохраняется между запусками: токен живёт 3 суток, отзыва нет.
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'user': user.toJson(),
+        'auth_token': authToken,
+      };
 }
 
 /// Страница списка с keyset-курсором.

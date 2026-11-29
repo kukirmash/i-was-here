@@ -3,7 +3,8 @@ import 'package:flutter/material.dart';
 import '../agate/agate_view.dart';
 import '../agate/genome.dart';
 import '../agate/rarity.dart';
-import '../theme/palette.dart';
+import '../i18n/app_strings.dart';
+import '../theme/app_palette.dart';
 import '../widgets/rarity_frame.dart';
 
 /// Справочник: из чего складывается камень и какие у него бывают мутации.
@@ -26,9 +27,24 @@ class InfoScreen extends StatelessWidget {
     MutationId.inclusion: 1577841453784,
   };
 
+  /// Моменты для дорожки уровней редкости — по одному на ступень.
+  static const List<int> _raritySamples = <int>[
+    1577838024680,
+    1577837106170,
+    1577843719442,
+    1577836800000,
+    1577841453784,
+    1577857129688,
+    1577847087312,
+    1577847454716,
+    1577856823518,
+    1578315894816,
+  ];
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final s = AppStrings.of(context);
 
     return Scaffold(
       appBar: AppBar(),
@@ -38,14 +54,12 @@ class InfoScreen extends StatelessWidget {
           child: ListView(
             padding: const EdgeInsets.fromLTRB(24, 8, 24, 48),
             children: <Widget>[
-              Text('СПРАВКА', style: theme.textTheme.labelSmall),
+              Text(s.reference, style: theme.textTheme.labelSmall),
               const SizedBox(height: 16),
-              Text('Как устроен камень', style: theme.textTheme.displaySmall),
+              Text(s.howStoneWorks, style: theme.textTheme.displaySmall),
               const SizedBox(height: 18),
               Text(
-                'Срез строится только по времени регистрации и нигде не '
-                'хранится: один и тот же момент всегда даёт один и тот же '
-                'рисунок.',
+                s.infoIntro,
                 style: theme.textTheme.bodySmall?.copyWith(fontSize: 13.5),
               ),
               const SizedBox(height: 36),
@@ -53,63 +67,46 @@ class InfoScreen extends StatelessWidget {
                 child: AgateView(
                   createdAtMs: _sampleMs,
                   size: 190,
-                  points: 130,
-                  interactive: true,
+                  points: 110,
+                  interactive: false,
                 ),
               ),
               const SizedBox(height: 44),
               const Divider(),
               const SizedBox(height: 24),
-              Text('01 — ОСНОВА', style: theme.textTheme.labelSmall),
+              Text(s.sectionBase, style: theme.textTheme.labelSmall),
               const SizedBox(height: 12),
-              const _Row(label: 'Время суток', value: 'цвет: ночь — индиго, утро — персик, день — сапфир, вечер — аметист'),
-              const _Row(label: 'Сезон', value: 'контраст и температура колец'),
-              const _Row(label: 'Возраст', value: 'плотность: чем старше запись, тем теснее кольца'),
-              const _Row(label: 'Луна', value: 'полнолуние включает молочный «Лунный кварц»'),
+              _Row(label: s.timeOfDay, value: s.baseTimeOfDayRow),
+              _Row(label: s.season, value: s.baseSeasonRow),
+              _Row(label: s.ageLabel, value: s.baseAgeRow),
+              _Row(label: s.moon, value: s.baseMoonRow),
               const Divider(),
               const SizedBox(height: 24),
-              Text('02 — МУТАЦИИ', style: theme.textTheme.labelSmall),
+              Text(s.sectionMutations, style: theme.textTheme.labelSmall),
               const SizedBox(height: 8),
               Text(
-                'Шанс указан для одной мутации; признаки независимы, поэтому '
-                'итоговая редкость перемножается.',
+                s.mutationsChanceNote,
                 style: theme.textTheme.bodySmall?.copyWith(fontSize: 13),
               ),
               const SizedBox(height: 16),
               ...mutationCatalog.map((m) => _MutationRow(info: m)),
               const Divider(),
               const SizedBox(height: 24),
-              Text('03 — РЕДКОСТЬ', style: theme.textTheme.labelSmall),
+              Text(s.sectionRarity, style: theme.textTheme.labelSmall),
               const SizedBox(height: 12),
-              Text(
-                'Редкость камня — произведение шансов всех его мутаций. '
-                'Один признак 5% — это «1 из 20», вместе с признаком 3% — '
-                'уже «1 из 667». Камень без мутаций встречается чаще всего.',
-                style: theme.textTheme.bodyMedium,
-              ),
+              Text(s.rarityNote, style: theme.textTheme.bodyMedium),
               const SizedBox(height: 22),
-              const Wrap(
+              Wrap(
                 alignment: WrapAlignment.center,
                 spacing: 12,
                 runSpacing: 18,
                 children: <Widget>[
-                  _RaritySample(createdAtMs: 1577838024680),
-                  _RaritySample(createdAtMs: 1577837106170),
-                  _RaritySample(createdAtMs: 1577843719442),
-                  _RaritySample(createdAtMs: 1577836800000),
-                  _RaritySample(createdAtMs: 1577841453784),
-                  _RaritySample(createdAtMs: 1577857129688),
-                  _RaritySample(createdAtMs: 1577847087312),
-                  _RaritySample(createdAtMs: 1577847454716),
-                  _RaritySample(createdAtMs: 1577856823518),
-                  _RaritySample(createdAtMs: 1578315894816),
+                  for (final ms in _raritySamples) _RaritySample(createdAtMs: ms),
                 ],
               ),
               const SizedBox(height: 14),
               Text(
-                'Десять уровней: от серого к зелёному, синему и золоту. '
-                'С восьмого уровня камень светится, как LED, на десятом — '
-                'сильнее всего.',
+                s.levelsNote,
                 style: theme.textTheme.bodySmall?.copyWith(fontSize: 12.5),
               ),
             ],
@@ -129,11 +126,12 @@ class _Row extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final palette = context.palette;
 
     return Container(
       padding: const EdgeInsets.symmetric(vertical: 14),
-      decoration: const BoxDecoration(
-        border: Border(bottom: BorderSide(color: Palette.line)),
+      decoration: BoxDecoration(
+        border: Border(bottom: BorderSide(color: palette.line)),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -158,29 +156,31 @@ class _MutationRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final palette = context.palette;
+    final s = AppStrings.of(context);
 
     return Container(
       padding: const EdgeInsets.symmetric(vertical: 16),
-      decoration: const BoxDecoration(
-        border: Border(bottom: BorderSide(color: Palette.line)),
+      decoration: BoxDecoration(
+        border: Border(bottom: BorderSide(color: palette.line)),
       ),
       child: Row(
         children: <Widget>[
           AgateView(
             createdAtMs: InfoScreen._mutationSamples[info.id]!,
             size: 72,
-            points: 90,
-            interactive: true,
+            points: 60,
+            interactive: false,
           ),
           const SizedBox(width: 16),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
-                Text(info.title, style: theme.textTheme.titleSmall),
+                Text(s.mutationTitle(info.id), style: theme.textTheme.titleSmall),
                 const SizedBox(height: 4),
                 Text(
-                  info.description,
+                  s.mutationDescription(info.id),
                   style: theme.textTheme.bodySmall?.copyWith(fontSize: 12.5),
                 ),
               ],
@@ -191,40 +191,21 @@ class _MutationRow extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.end,
             children: <Widget>[
               Text(
-                _oneIn(info.chance),
-                style: const TextStyle(
+                s.oneIn((1 / info.chance).round()),
+                style: TextStyle(
                   fontSize: 12.5,
                   fontWeight: FontWeight.w500,
-                  color: Palette.accent,
+                  color: palette.accent,
                 ),
               ),
               const SizedBox(height: 2),
-              Text(_percent(info.chance), style: theme.textTheme.labelSmall),
+              Text(s.percent(info.chance), style: theme.textTheme.labelSmall),
             ],
           ),
         ],
       ),
     );
   }
-}
-
-String _percent(double chance) {
-  final percent = chance * 100;
-  final text = percent >= 1
-      ? percent.round().toString()
-      : percent.toStringAsFixed(1).replaceAll('.', ',');
-  return '$text%';
-}
-
-String _oneIn(double chance) {
-  final n = (1 / chance).round();
-  final digits = n.toString();
-  final buffer = StringBuffer();
-  for (var i = 0; i < digits.length; i++) {
-    if (i > 0 && (digits.length - i) % 3 == 0) buffer.write('\u2009');
-    buffer.write(digits[i]);
-  }
-  return '1 из $buffer';
 }
 
 class _RaritySample extends StatelessWidget {
@@ -235,6 +216,7 @@ class _RaritySample extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final s = AppStrings.of(context);
     final passport = AgateGenome.fromTimestamp(createdAtMs).passport();
     final level = rarityLevel(passport);
 
@@ -247,14 +229,14 @@ class _RaritySample extends StatelessWidget {
             child: AgateView(
               createdAtMs: createdAtMs,
               size: 86,
-              points: 90,
-              interactive: true,
+              points: 72,
+              interactive: false,
             ),
           ),
           const SizedBox(height: 8),
-          Text(passport.rarityLabel, style: theme.textTheme.labelSmall),
+          Text(s.rarityLabel(passport), style: theme.textTheme.labelSmall),
           Text(
-            'уровень $level',
+            s.levelLabel(level),
             style: theme.textTheme.labelSmall?.copyWith(letterSpacing: 1),
           ),
         ],

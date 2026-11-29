@@ -49,6 +49,7 @@ class AgateGeometry {
     required this.outer,
     required this.crustInner,
     required this.inner,
+    required this.innerRadius,
     required this.rings,
     required this.faces,
     required this.twinOuter,
@@ -66,6 +67,10 @@ class AgateGeometry {
 
   /// Контур кристаллической полости.
   final List<AgatePoint> inner;
+
+  /// Радиус полости в нормализованных координатах: по нему painter строит
+  /// световое пятно внутри жеоды.
+  final double innerRadius;
 
   final List<AgateRing> rings;
   final List<CrystalFace> faces;
@@ -90,9 +95,12 @@ AgateGeometry buildAgateGeometry(AgateGenome genome, {int points = 180}) {
   final crustInner = _scaled(outer, 0.95);
 
   final geodeCenter = Offset(genome.geodeShiftX, genome.geodeShiftY);
-  final inner = genome.has(MutationId.eyeAgate)
-      ? _circle(geodeCenter, genome.geodeRadius, m)
-      : _innerContour(outer, geodeCenter, genome.geodeRadius);
+  // Глазчатый агат: полость — идеальная окружность (спецификация, 5.1.4).
+  final isEye = genome.has(MutationId.eyeAgate);
+  final innerRadius = genome.geodeRadius;
+  final inner = isEye
+      ? _circle(geodeCenter, innerRadius, m)
+      : _innerContour(outer, geodeCenter, innerRadius);
 
   final geode = AgateRandom(agateSeed(genome.createdAtMs, 'v1:geode'));
   final faces = _crystalFaces(inner, geode);
@@ -108,9 +116,9 @@ AgateGeometry buildAgateGeometry(AgateGenome genome, {int points = 180}) {
     twinOuter = outer
         .map((p) => geodeCenter + shift + p * 0.8)
         .toList(growable: false);
-    twinInner = genome.has(MutationId.eyeAgate)
-        ? _circle(geodeCenter + shift, genome.geodeRadius * 0.8, m)
-        : _innerContour(outer, geodeCenter + shift, genome.geodeRadius * 0.8);
+    twinInner = isEye
+        ? _circle(geodeCenter + shift, innerRadius * 0.8, m)
+        : _innerContour(outer, geodeCenter + shift, innerRadius * 0.8);
     twinFaces = _crystalFaces(twinInner, geode);
   }
 
@@ -123,19 +131,21 @@ AgateGeometry buildAgateGeometry(AgateGenome genome, {int points = 180}) {
     ringStream,
   );
 
+  // Лучи радужки: 45–65 тонких радиальных линий переменной длины с затуханием
+  // к краям (спецификация, 5.1.4).
   final eyeRays = <AgateRay>[];
-  if (genome.has(MutationId.eyeAgate)) {
+  if (isEye) {
     final eye = AgateRandom(agateSeed(genome.createdAtMs, 'v1:eye'));
     final count = eye.nextInt(45, 65);
     for (var i = 0; i < count; i++) {
       final angle = eye.range(0, 2 * math.pi);
-      final length = genome.geodeRadius * eye.range(0.35, 0.95);
+      final length = eye.range(0.30, 0.85);
       eyeRays.add(
         AgateRay(
           geodeCenter,
           geodeCenter + Offset(math.cos(angle), math.sin(angle)) * length,
-          eye.range(0.0015, 0.004),
-          eye.range(0.10, 0.35),
+          eye.range(0.004, 0.008),
+          eye.range(0.55, 0.90),
         ),
       );
     }
@@ -161,6 +171,7 @@ AgateGeometry buildAgateGeometry(AgateGenome genome, {int points = 180}) {
     outer: outer,
     crustInner: crustInner,
     inner: inner,
+    innerRadius: innerRadius,
     rings: rings,
     faces: faces,
     twinOuter: twinOuter,

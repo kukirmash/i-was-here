@@ -27,69 +27,24 @@ class AgateHarmonic {
 }
 
 class MutationInfo {
-  const MutationInfo({
-    required this.id,
-    required this.title,
-    required this.chance,
-    required this.description,
-  });
+  const MutationInfo({required this.id, required this.chance});
 
   final String id;
-  final String title;
+
+  /// Базовый шанс одной мутации. Подписи живут в слое i18n.
   final double chance;
-  final String description;
 }
 
 /// Базовые шансы из таблицы 3.3. Порядок и значения фиксированы версией генома.
 const List<MutationInfo> mutationCatalog = <MutationInfo>[
-  MutationInfo(
-    id: MutationId.kintsugi,
-    title: 'Кинцуги',
-    chance: 0.05,
-    description: 'Золотые жилы-трещины от края к центру',
-  ),
-  MutationInfo(
-    id: MutationId.doubleGeode,
-    title: 'Двойная жеода',
-    chance: 0.03,
-    description: 'Две сросшиеся кристаллические полости',
-  ),
-  MutationInfo(
-    id: MutationId.mossDendrites,
-    title: 'Моховые дендриты',
-    chance: 0.03,
-    description: 'Ветвистые фрактальные включения в средних слоях',
-  ),
-  MutationInfo(
-    id: MutationId.iridescence,
-    title: 'Иризация',
-    chance: 0.02,
-    description: 'Радужный перелив, реагирующий на свет',
-  ),
-  MutationInfo(
-    id: MutationId.eyeAgate,
-    title: 'Глазчатый агат',
-    chance: 0.02,
-    description: 'Круглое «око» с радиальными лучами',
-  ),
-  MutationInfo(
-    id: MutationId.albino,
-    title: 'Лунный кварц',
-    chance: 0.01,
-    description: 'Полное обесцвечивание, молочная палитра',
-  ),
-  MutationInfo(
-    id: MutationId.obsidian,
-    title: 'Обсидиан',
-    chance: 0.01,
-    description: 'Почти чёрная порода с раскалённой жилой',
-  ),
-  MutationInfo(
-    id: MutationId.inclusion,
-    title: 'Инклюз',
-    chance: 0.005,
-    description: 'Застывший артефакт внутри полупрозрачного слоя',
-  ),
+  MutationInfo(id: MutationId.kintsugi, chance: 0.05),
+  MutationInfo(id: MutationId.doubleGeode, chance: 0.03),
+  MutationInfo(id: MutationId.mossDendrites, chance: 0.03),
+  MutationInfo(id: MutationId.iridescence, chance: 0.02),
+  MutationInfo(id: MutationId.eyeAgate, chance: 0.02),
+  MutationInfo(id: MutationId.albino, chance: 0.01),
+  MutationInfo(id: MutationId.obsidian, chance: 0.01),
+  MutationInfo(id: MutationId.inclusion, chance: 0.005),
 ];
 
 const double _dayMs = 86400000;
@@ -101,36 +56,37 @@ class AgatePassport {
     required this.timeOfDay,
     required this.season,
     required this.maturityPercent,
-    required this.moonPhase,
+    required this.moon,
     required this.mutations,
     required this.rarity,
   });
 
-  final String timeOfDay;
-  final String season;
+  final DayBand timeOfDay;
+  final SeasonBand season;
   final int maturityPercent;
-  final String moonPhase;
+  final MoonBand moon;
   final List<MutationInfo> mutations;
   final double rarity;
 
   bool get isPlain => mutations.isEmpty;
+}
 
-  /// «1 из 2 000» либо «без мутаций».
-  String get rarityLabel {
-    if (mutations.isEmpty) return 'без мутаций';
-    final n = (1 / rarity).round();
-    return '1 из ${_groupThousands(n)}';
-  }
+/// Часть суток регистрации (раздел 3.1). Подписи — в слое i18n.
+enum DayBand { night, morning, day, evening, lateNight }
 
-  static String _groupThousands(int value) {
-    final s = value.toString();
-    final buf = StringBuffer();
-    for (var i = 0; i < s.length; i++) {
-      if (i > 0 && (s.length - i) % 3 == 0) buf.write('\u2009');
-      buf.write(s[i]);
-    }
-    return buf.toString();
-  }
+/// Сезон регистрации: меняет контраст и температуру колец.
+enum SeasonBand { winter, spring, summer, autumn }
+
+/// Восемь фаз Луны из раздела 3.1.
+enum MoonBand {
+  newMoon,
+  young,
+  firstQuarter,
+  waxing,
+  full,
+  waning,
+  lastQuarter,
+  old,
 }
 
 /// Геном камня: макро-гены (время), микро-гены (солёные потоки) и мутации.
@@ -367,38 +323,38 @@ class AgateGenome {
     }
 
     return AgatePassport(
-      timeOfDay: _timeOfDayLabel(createdUtc.hour),
-      season: _seasonLabel(createdUtc.month),
+      timeOfDay: _dayBand(createdUtc.hour),
+      season: _seasonBand(createdUtc.month),
       maturityPercent: (ageFactor * 100).round(),
-      moonPhase: _moonLabel(moonPhase),
+      moon: _moonBand(moonPhase),
       mutations: infos,
       rarity: rarity,
     );
   }
 
-  static String _timeOfDayLabel(int hour) {
-    if (hour < 5) return 'Ночь · индиго и бирюза';
-    if (hour < 10) return 'Утро · персик и розовый кварц';
-    if (hour < 17) return 'День · сапфир и нефрит';
-    if (hour < 22) return 'Вечер · аметист и янтарь';
-    return 'Поздняя ночь · глубокий кобальт';
+  static DayBand _dayBand(int hour) {
+    if (hour < 5) return DayBand.night;
+    if (hour < 10) return DayBand.morning;
+    if (hour < 17) return DayBand.day;
+    if (hour < 22) return DayBand.evening;
+    return DayBand.lateNight;
   }
 
-  static String _seasonLabel(int month) {
-    if (month == 12 || month <= 2) return 'Зима · резкие границы колец';
-    if (month <= 5) return 'Весна · мягкие переливы';
-    if (month <= 8) return 'Лето · тёплое ядро';
-    return 'Осень · холодная корка';
+  static SeasonBand _seasonBand(int month) {
+    if (month == 12 || month <= 2) return SeasonBand.winter;
+    if (month <= 5) return SeasonBand.spring;
+    if (month <= 8) return SeasonBand.summer;
+    return SeasonBand.autumn;
   }
 
-  static String _moonLabel(double phase) {
-    if (phase < 0.03 || phase > 0.97) return 'Новолуние';
-    if (phase < 0.22) return 'Молодая луна';
-    if (phase < 0.28) return 'Первая четверть';
-    if (phase < 0.47) return 'Растущая луна';
-    if (phase < 0.53) return 'Полнолуние';
-    if (phase < 0.72) return 'Убывающая луна';
-    if (phase < 0.78) return 'Последняя четверть';
-    return 'Старая луна';
+  static MoonBand _moonBand(double phase) {
+    if (phase < 0.03 || phase > 0.97) return MoonBand.newMoon;
+    if (phase < 0.22) return MoonBand.young;
+    if (phase < 0.28) return MoonBand.firstQuarter;
+    if (phase < 0.47) return MoonBand.waxing;
+    if (phase < 0.53) return MoonBand.full;
+    if (phase < 0.72) return MoonBand.waning;
+    if (phase < 0.78) return MoonBand.lastQuarter;
+    return MoonBand.old;
   }
 }

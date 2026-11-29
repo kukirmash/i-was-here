@@ -47,6 +47,12 @@ class _Palette {
       return _hsl(hue, 0.08 + 0.08 * t, l);
     }
 
+    // Глазчатый агат: внутренние 35 % колец дают резкое чередование тёмной
+    // «радужки» и светлых полос (спецификация, 5.1.4).
+    if (g.has(MutationId.eyeAgate) && depth >= 0.65) {
+      return _hsl(hue, milky ? 0.10 : 0.48, milky ? 0.88 : 0.13);
+    }
+
     final contrast = g.layerContrast;
     final l = milky
         ? 0.60 + 0.20 * contrast
@@ -68,7 +74,7 @@ class _Palette {
   Color gold() => _hsl(44, 0.75, 0.55);
   Color goldLight() => _hsl(52, 0.95, 0.80);
   Color crack() => _hsl(g.baseHue, 0.25, 0.10);
-  Color moss() => _hsl(96, 0.36, 0.30);
+  Color moss() => _hsl(96, 0.38, 0.42);
   Color neon() => _hsl(18, 0.95, 0.60);
   Color inclusion() => g.isAlbino ? _hsl(0, 0, 0.92) : _hsl(48, 0.55, 0.72);
 }
@@ -82,18 +88,53 @@ class AgateArtwork {
   AgateArtwork(this.genome, this.geometry)
       : _palette = _Palette(genome),
         outerPath = _stonePath(geometry),
-        crustPath = agateSmoothPath(geometry.crustInner),
+        crustPath = _crustPath(geometry),
         innerPath = agateSmoothPath(geometry.inner);
+
+  /// Кольца и корка должны покрывать оба лепестка двойной жеоды, иначе
+  /// вторая полость выглядит приклеенной сбоку.
+  static Path _crustPath(AgateGeometry geometry) {
+    final main = agateSmoothPath(geometry.crustInner);
+    final twin = geometry.twinOuter;
+    if (twin == null) return main;
+    final center = _centroid(twin);
+    final twinCrust = agateSmoothPath(
+      twin.map((p) => center + (p - center) * 0.95).toList(growable: false),
+    );
+    return Path.combine(PathOperation.union, main, twinCrust);
+  }
 
   static Future<AgateArtwork> create({
     required int createdAtMs,
     int points = 180,
     DateTime? now,
   }) async {
-    final genome = AgateGenome.fromTimestamp(createdAtMs, now: now);
+    // Кэш на процесс: одна и та же картинка нужна списку, карточке и
+    // справке. Ключ включает эпоху «сейчас» (полсуток), потому что от
+    // возраста зависит число колец, а пересчитывать на каждый кадр незачем.
+    final reference = (now ?? DateTime.now()).toUtc();
+    final epoch = reference.millisecondsSinceEpoch ~/ _cacheEpochMs;
+    final key = '$createdAtMs|$points|$epoch';
+    final cached = _cache.remove(key);
+    if (cached != null) {
+      _cache[key] = cached; // освежаем порядок: последний — самый свежий
+      return cached;
+    }
+
+    final genome = AgateGenome.fromTimestamp(createdAtMs, now: reference);
     final geometry = buildAgateGeometry(genome, points: points);
-    return AgateArtwork(genome, geometry);
+    final artwork = AgateArtwork(genome, geometry);
+
+    if (_cache.length >= _cacheLimit) {
+      _cache.remove(_cache.keys.first);
+    }
+    _cache[key] = artwork;
+    return artwork;
   }
+
+  static const int _cacheLimit = 48;
+  static const int _cacheEpochMs = 43200000; // 12 часов
+  static final Map<String, AgateArtwork> _cache = <String, AgateArtwork>{};
 
   final AgateGenome genome;
   final AgateGeometry geometry;
@@ -106,6 +147,9 @@ class AgateArtwork {
   late final List<Offset> _midRing = _ringNear(0.70);
   late final List<Offset> _innerRing = _ringNear(0.25);
   late final List<Offset> _accentRing = _ringNear(0.65);
+
+  /// Маска иризации: средние кольца, а не сама полость.
+  late final List<Offset> _sheenRing = _ringNear(0.45);
 
   List<Offset> _ringNear(double depth) {
     final rings = geometry.rings;
@@ -131,7 +175,7 @@ class AgateArtwork {
     _paintMoss(canvas);
     _paintKintsugi(canvas);
     _paintAccent(canvas);
-    _paintInclusion(canvas);
+    _paintStaticIridescence(canvas);
 
     canvas.restore();
   }
@@ -164,6 +208,10 @@ class AgateArtwork {
     final rings = geometry.rings;
     final center = Offset(genome.geodeShiftX, genome.geodeShiftY);
     final ringCount = rings.length;
+    final isEye = genome.has(MutationId.eyeAgate);
+    // Инклюз рисуется в середине цикла колец: верхние полупрозрачные слои
+    // ложатся поверх, и артефакт выглядит «под стеклом» (5.1.7).
+    final inclusionAt = (ringCount * 0.65).floor();
 
     for (var i = 0; i < ringCount; i++) {
       final ring = rings[i];
@@ -172,7 +220,9 @@ class AgateArtwork {
       final color = _palette.ring(i, ringCount, ring.depth, milky: milky);
 
       final inner = Color.lerp(color, _palette.crust(), 0.35)!;
-      final alpha = milky ? 140 : 255;
+      // У глазчатого агата светлые кольца тоже непрозрачные: нужен резкий
+      // контраст радужки, а не мягкие переливы.
+      final alpha = milky && !isEye ? 140 : 255;
       final fill = Paint()
         ..shader = ui.Gradient.radial(
           center,
@@ -190,6 +240,10 @@ class AgateArtwork {
         ..strokeWidth = 0.0018
         ..color = Colors.white.withAlpha(milky ? 26 : 36);
       canvas.drawPath(path, line);
+
+      if (i == inclusionAt) {
+        _paintInclusion(canvas);
+      }
     }
 
     _paintNoise(canvas);
@@ -223,8 +277,13 @@ class AgateArtwork {
   }
 
   void _paintGeode(Canvas canvas) {
-    _paintGeodeAt(canvas, geometry.inner, geometry.faces,
-        Offset(genome.geodeShiftX, genome.geodeShiftY));
+    _paintGeodeAt(
+      canvas,
+      geometry.inner,
+      geometry.faces,
+      Offset(genome.geodeShiftX, genome.geodeShiftY),
+      geometry.innerRadius,
+    );
 
     final twin = geometry.twinInner;
     if (twin != null) {
@@ -233,21 +292,46 @@ class AgateArtwork {
         twin,
         geometry.twinFaces,
         _centroid(twin),
+        geometry.innerRadius * 0.8,
       );
     }
 
     if (geometry.eyeRays.isNotEmpty) {
-      canvas.save();
-      canvas.clipPath(innerPath);
-      for (final ray in geometry.eyeRays) {
-        final paint = Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = ray.width
-          ..color = Colors.white.withAlpha((ray.opacity * 255).round());
-        canvas.drawLine(ray.from, ray.to, paint);
-      }
-      canvas.restore();
+      _paintEye(canvas);
     }
+  }
+
+  /// Радиальные лучи глазчатого агата (спецификация, 5.1.4): тонкие линии от
+  /// центра полости с градиентным затуханием к краям. Без «нарисованного»
+  /// зрачка — око складывается из колец радужки и лучей.
+  void _paintEye(Canvas canvas) {
+    if (geometry.eyeRays.isEmpty) return;
+
+    final dark = _palette.crack();
+    canvas.save();
+    canvas.clipPath(outerPath);
+
+    for (final ray in geometry.eyeRays) {
+      canvas.drawLine(
+        ray.from,
+        ray.to,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeCap = StrokeCap.round
+          ..strokeWidth = ray.width
+          ..shader = ui.Gradient.linear(
+            ray.from,
+            ray.to,
+            <Color>[
+              dark.withAlpha((ray.opacity * 255).round()),
+              dark.withAlpha(0),
+            ],
+            const <double>[0.0, 1.0],
+          ),
+      );
+    }
+
+    canvas.restore();
   }
 
   void _paintGeodeAt(
@@ -255,6 +339,7 @@ class AgateArtwork {
     List<Offset> contour,
     List<CrystalFace> faces,
     Offset center,
+    double radius,
   ) {
     final rim = _sugarRim(contour, center);
     final rimPath = agateSmoothPath(rim);
@@ -279,10 +364,10 @@ class AgateArtwork {
     final glow = Paint()
       ..shader = ui.Gradient.radial(
         center,
-        genome.geodeRadius,
+        radius,
         <Color>[Colors.white.withAlpha(60), Colors.white.withAlpha(0)],
       );
-    canvas.drawCircle(center, genome.geodeRadius, glow);
+    canvas.drawCircle(center, radius, glow);
     canvas.restore();
   }
 
@@ -320,12 +405,12 @@ class AgateArtwork {
         points.add(point);
       }
 
-      _strokePolyline(canvas, points, 0.010, _palette.crack().withAlpha(200));
-      _strokePolyline(canvas, points, 0.006, _palette.gold());
+      _strokePolyline(canvas, points, 0.022, _palette.crack().withAlpha(200));
+      _strokePolyline(canvas, points, 0.013, _palette.gold());
       _strokePolyline(
         canvas,
-        points.map((p) => p - const Offset(0.0012, 0.0012)).toList(),
-        0.0022,
+        points.map((p) => p - const Offset(0.0028, 0.0028)).toList(),
+        0.0045,
         _palette.goldLight(),
       );
     }
@@ -340,7 +425,7 @@ class AgateArtwork {
     final paint = Paint()
       ..style = PaintingStyle.stroke
       ..strokeCap = StrokeCap.round
-      ..color = _palette.moss().withAlpha(120)
+      ..color = _palette.moss().withAlpha(175)
       ..blendMode = BlendMode.multiply;
 
     canvas.save();
@@ -371,7 +456,7 @@ class AgateArtwork {
       ..strokeCap = StrokeCap.round
       ..color = paint.color
       ..blendMode = paint.blendMode
-      ..strokeWidth = depth * 0.0016;
+      ..strokeWidth = depth * 0.0022;
     canvas.drawLine(point, end, branch);
 
     final branches = rnd.nextInt(2, 3);
@@ -409,6 +494,35 @@ class AgateArtwork {
       ..color = _palette.neon().withAlpha(230)
       ..blendMode = BlendMode.plus;
     canvas.drawPath(path, core);
+    canvas.restore();
+  }
+
+  /// Слабый постоянный перелив иризации: на статичном изображении мутации
+  /// иначе не видно вообще, а динамический слой усиливает её на свету.
+  void _paintStaticIridescence(Canvas canvas) {
+    if (!genome.has(MutationId.iridescence)) return;
+
+    final paint = Paint()
+      ..shader = ui.Gradient.sweep(
+        Offset.zero,
+        const <Color>[
+          Color(0x22FF5E7A),
+          Color(0x22FFC95E),
+          Color(0x2268FF9B),
+          Color(0x225E9BFF),
+          Color(0x22B45EFF),
+          Color(0x22FF5E7A),
+        ],
+        const <double>[0, 0.2, 0.4, 0.6, 0.8, 1],
+        ui.TileMode.clamp,
+        -0.9,
+        2 * math.pi - 0.9,
+      )
+      ..blendMode = BlendMode.colorDodge;
+
+    canvas.save();
+    canvas.clipPath(agateSmoothPath(_sheenRing));
+    canvas.drawCircle(Offset.zero, 1.0, paint);
     canvas.restore();
   }
 
@@ -536,7 +650,7 @@ class AgateArtwork {
       ..blendMode = BlendMode.colorDodge;
 
     canvas.save();
-    canvas.clipPath(agateSmoothPath(_midRing));
+    canvas.clipPath(agateSmoothPath(_sheenRing));
     canvas.drawCircle(Offset.zero, 1.0, paint);
     canvas.restore();
   }

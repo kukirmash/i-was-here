@@ -1,74 +1,147 @@
 import 'package:flutter/material.dart';
 
 import '../api/api_client.dart';
+import '../i18n/app_strings.dart';
+import '../i18n/validators.dart';
 import '../models/user.dart';
-import '../theme/palette.dart';
+import '../session/session_controller.dart';
+import '../theme/app_palette.dart';
 
-/// Одна форма на все три сценария: создание, переименование, смена пароля.
-/// Поля, которых нет в сценарии, не показываются и не отправляются.
-class UserFormDialog extends StatefulWidget {
-  const UserFormDialog({
-    super.key,
-    required this.title,
-    required this.showLogin,
-    required this.showPassword,
-    required this.onSubmit,
-    this.initialLogin,
-    this.submitLabel = 'Сохранить',
-  });
-
-  final String title;
-  final bool showLogin;
-  final bool showPassword;
-  final String? initialLogin;
-  final String submitLabel;
-
-  /// Возвращает обновлённого пользователя либо бросает [ApiException].
-  final Future<User> Function(String login, String password) onSubmit;
-
-  @override
-  State<UserFormDialog> createState() => _UserFormDialogState();
+/// Переименование своего камня: бэкенд требует текущий пароль даже тогда,
+/// когда меняется только логин.
+Future<User?> showRenameUserDialog(
+  BuildContext context,
+  SessionController session,
+  User user,
+) {
+  return showDialog<User>(
+    context: context,
+    builder: (context) => _RenameDialog(session: session, user: user),
+  );
 }
 
-class _UserFormDialogState extends State<UserFormDialog> {
+/// Смена пароля: текущий пароль, новый и повтор. Возвращает обновлённого
+/// пользователя либо `null` при отмене.
+Future<User?> showChangePasswordDialog(
+  BuildContext context,
+  SessionController session,
+) {
+  return showDialog<User>(
+    context: context,
+    builder: (context) => _ChangePasswordDialog(session: session),
+  );
+}
+
+/// `true` — аккаунт удалён, сессия уже сброшена.
+Future<bool> confirmDeleteUser(
+  BuildContext context,
+  SessionController session,
+) async {
+  final user = session.user;
+  if (user == null) return false;
+  final s = AppStrings.of(context);
+  final palette = context.palette;
+
+  final confirmed = await showDialog<bool>(
+    context: context,
+    builder: (context) => AlertDialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+      title: Text(s.deleteStoneTitle),
+      content: SizedBox(
+        width: 420,
+        child: Text(
+          s.deleteStoneBody(user.login),
+          style: const TextStyle(fontSize: 14, height: 1.6),
+        ),
+      ),
+      actions: <Widget>[
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(false),
+          child: Text(s.cancel),
+        ),
+        FilledButton(
+          style: FilledButton.styleFrom(
+            backgroundColor: palette.danger,
+            foregroundColor: palette.onDanger,
+          ),
+          onPressed: () => Navigator.of(context).pop(true),
+          child: Text(s.navDelete),
+        ),
+      ],
+    ),
+  );
+  if (confirmed != true || !context.mounted) return false;
+
+  try {
+    await session.deleteAccount();
+    return true;
+  } on ApiException catch (error) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(AppStrings.of(context).apiError(error))),
+      );
+    }
+    return false;
+  }
+}
+
+class _RenameDialog extends StatefulWidget {
+  const _RenameDialog({required this.session, required this.user});
+
+  final SessionController session;
+  final User user;
+
+  @override
+  State<_RenameDialog> createState() => _RenameDialogState();
+}
+
+class _RenameDialogState extends State<_RenameDialog> {
   final _formKey = GlobalKey<FormState>();
   late final TextEditingController _login =
-      TextEditingController(text: widget.initialLogin ?? '');
-  final TextEditingController _password = TextEditingController();
+      TextEditingController(text: widget.user.login);
+  final TextEditingController _currPassword = TextEditingController();
   bool _busy = false;
-  String? _error;
+  ApiException? _error;
 
   @override
   void dispose() {
     _login.dispose();
-    _password.dispose();
+    _currPassword.dispose();
     super.dispose();
   }
 
   Future<void> _submit() async {
+    if (_busy) return;
     if (!(_formKey.currentState?.validate() ?? false)) return;
+
     setState(() {
       _busy = true;
       _error = null;
     });
     try {
-      final user = await widget.onSubmit(_login.text.trim(), _password.text);
+      final updated = await widget.session.rename(
+        _login.text.trim(),
+        currPassword: _currPassword.text,
+      );
       if (!mounted) return;
-      Navigator.of(context).pop(user);
+      Navigator.of(context).pop(updated);
     } on ApiException catch (error) {
       if (!mounted) return;
       setState(() {
         _busy = false;
-        _error = error.message;
+        _error = error;
       });
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final s = AppStrings.of(context);
+    final palette = context.palette;
+
     return AlertDialog(
       insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
-      title: Text(widget.title),
+      title: Text(s.rename),
       content: SizedBox(
         width: 420,
         child: Form(
@@ -78,44 +151,20 @@ class _UserFormDialogState extends State<UserFormDialog> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
-                if (widget.showLogin)
-                  TextFormField(
-                    controller: _login,
-                    autofocus: widget.showLogin,
-                    enabled: !_busy,
-                    decoration: const InputDecoration(
-                      labelText: 'Логин',
-                      helperText: '3–32 символа, без пробелов по краям',
-                    ),
-                    validator: validateLogin,
-                    onFieldSubmitted: (_) => _submit(),
-                  ),
-                if (widget.showLogin && widget.showPassword)
-                  const SizedBox(height: 14),
-                if (widget.showPassword)
-                  TextFormField(
-                    controller: _password,
-                    autofocus: !widget.showLogin,
-                    enabled: !_busy,
-                    obscureText: true,
-                    decoration: const InputDecoration(
-                      labelText: 'Пароль',
-                      helperText: '8–64 символа, не длиннее 72 байт',
-                    ),
-                    validator: (value) => validatePassword(value),
-                    onFieldSubmitted: (_) => _submit(),
-                  ),
-                if (_error != null) ...<Widget>[
-                  const SizedBox(height: 18),
-                  Text(
-                    _error!,
-                    style: const TextStyle(
-                      fontSize: 13,
-                      height: 1.45,
-                      color: Palette.danger,
-                    ),
-                  ),
-                ],
+                TextFormField(
+                  controller: _login,
+                  autofocus: true,
+                  enabled: !_busy,
+                  decoration: InputDecoration(labelText: s.newLogin),
+                  validator: (value) => validateLogin(value, s),
+                ),
+                const SizedBox(height: 14),
+                _CurrentPasswordField(
+                  controller: _currPassword,
+                  enabled: !_busy,
+                  onSubmitted: _submit,
+                ),
+                if (_error != null) _FormError(message: s.apiError(_error!)),
               ],
             ),
           ),
@@ -124,116 +173,198 @@ class _UserFormDialogState extends State<UserFormDialog> {
       actions: <Widget>[
         TextButton(
           onPressed: _busy ? null : () => Navigator.of(context).pop(),
-          child: const Text('ОТМЕНА'),
+          child: Text(s.cancel),
         ),
         FilledButton(
+          style: FilledButton.styleFrom(
+            backgroundColor: palette.accent,
+            foregroundColor: palette.onAccent,
+          ),
           onPressed: _busy ? null : _submit,
           child: _busy
               ? const SizedBox.square(
                   dimension: 16,
                   child: CircularProgressIndicator(strokeWidth: 2),
                 )
-              : Text(widget.submitLabel.toUpperCase()),
+              : Text(s.save),
         ),
       ],
     );
   }
 }
 
-Future<User?> showCreateUserDialog(BuildContext context, ApiClient api) {
-  return showDialog<User>(
-    context: context,
-    builder: (context) => UserFormDialog(
-      title: 'Новый камень',
-      showLogin: true,
-      showPassword: true,
-      submitLabel: 'Создать',
-      onSubmit: (login, password) =>
-          api.createUser(login: login, password: password),
-    ),
-  );
+class _ChangePasswordDialog extends StatefulWidget {
+  const _ChangePasswordDialog({required this.session});
+
+  final SessionController session;
+
+  @override
+  State<_ChangePasswordDialog> createState() => _ChangePasswordDialogState();
 }
 
-Future<User?> showRenameUserDialog(
-  BuildContext context,
-  ApiClient api,
-  User user,
-) {
-  return showDialog<User>(
-    context: context,
-    builder: (context) => UserFormDialog(
-      title: 'Переименовать',
-      showLogin: true,
-      showPassword: false,
-      initialLogin: user.login,
-      onSubmit: (login, _) => api.updateUser(user.id, login: login),
-    ),
-  );
-}
+class _ChangePasswordDialogState extends State<_ChangePasswordDialog> {
+  final _formKey = GlobalKey<FormState>();
+  final TextEditingController _currPassword = TextEditingController();
+  final TextEditingController _newPassword = TextEditingController();
+  final TextEditingController _confirm = TextEditingController();
+  bool _busy = false;
+  ApiException? _error;
 
-Future<User?> showChangePasswordDialog(
-  BuildContext context,
-  ApiClient api,
-  User user,
-) {
-  return showDialog<User>(
-    context: context,
-    builder: (context) => UserFormDialog(
-      title: 'Новый пароль',
-      showLogin: false,
-      showPassword: true,
-      submitLabel: 'Сменить пароль',
-      onSubmit: (_, password) => api.updateUser(user.id, password: password),
-    ),
-  );
-}
+  @override
+  void dispose() {
+    _currPassword.dispose();
+    _newPassword.dispose();
+    _confirm.dispose();
+    super.dispose();
+  }
 
-/// true — пользователь удалён.
-Future<bool> confirmDeleteUser(
-  BuildContext context,
-  ApiClient api,
-  User user,
-) async {
-  final confirmed = await showDialog<bool>(
-    context: context,
-    builder: (context) => AlertDialog(
+  Future<void> _submit() async {
+    if (_busy) return;
+    if (!(_formKey.currentState?.validate() ?? false)) return;
+
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final updated = await widget.session.changePassword(
+        currPassword: _currPassword.text,
+        newPassword: _newPassword.text,
+      );
+      if (!mounted) return;
+      Navigator.of(context).pop(updated);
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _error = error;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppStrings.of(context);
+    final palette = context.palette;
+
+    return AlertDialog(
       insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
-      title: const Text('Удалить камень?'),
+      title: Text(s.changePasswordTitle),
       content: SizedBox(
         width: 420,
-        child: Text(
-          '${user.login} исчезнет безвозвратно: запись удаляется из базы '
-          'физически, восстановить её будет нельзя.',
-          style: const TextStyle(fontSize: 14, height: 1.6),
+        child: Form(
+          key: _formKey,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                _CurrentPasswordField(
+                  controller: _currPassword,
+                  enabled: !_busy,
+                  autofocus: true,
+                ),
+                const SizedBox(height: 14),
+                TextFormField(
+                  controller: _newPassword,
+                  enabled: !_busy,
+                  obscureText: true,
+                  decoration: InputDecoration(labelText: s.newPassword),
+                  validator: (value) => validatePassword(value, s),
+                ),
+                const SizedBox(height: 14),
+                TextFormField(
+                  controller: _confirm,
+                  enabled: !_busy,
+                  obscureText: true,
+                  decoration: InputDecoration(labelText: s.repeatNewPassword),
+                  validator: (value) {
+                    if ((value ?? '').isEmpty) {
+                      return s.repeatPasswordRequired;
+                    }
+                    if (value != _newPassword.text) {
+                      return s.passwordsMismatch;
+                    }
+                    return null;
+                  },
+                  onFieldSubmitted: (_) => _submit(),
+                ),
+                if (_error != null) _FormError(message: s.apiError(_error!)),
+              ],
+            ),
+          ),
         ),
       ),
       actions: <Widget>[
         TextButton(
-          onPressed: () => Navigator.of(context).pop(false),
-          child: const Text('ОТМЕНА'),
+          onPressed: _busy ? null : () => Navigator.of(context).pop(),
+          child: Text(s.cancel),
         ),
         FilledButton(
           style: FilledButton.styleFrom(
-            backgroundColor: Palette.danger,
-            foregroundColor: const Color(0xFF23100F),
+            backgroundColor: palette.accent,
+            foregroundColor: palette.onAccent,
           ),
-          onPressed: () => Navigator.of(context).pop(true),
-          child: const Text('УДАЛИТЬ'),
+          onPressed: _busy ? null : _submit,
+          child: _busy
+              ? const SizedBox.square(
+                  dimension: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : Text(s.changePasswordAction),
         ),
       ],
-    ),
-  );
-  if (confirmed != true || !context.mounted) return false;
+    );
+  }
+}
 
-  try {
-    await api.deleteUser(user.id);
-    return true;
-  } on ApiException catch (error) {
-    if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(error.message)),
-      );
-    }
-    return false;
+/// Текущий пароль нужен и для смены логина, и для смены пароля.
+class _CurrentPasswordField extends StatelessWidget {
+  const _CurrentPasswordField({
+    required this.controller,
+    required this.enabled,
+    this.autofocus = false,
+    this.onSubmitted,
+  });
+
+  final TextEditingController controller;
+  final bool enabled;
+  final bool autofocus;
+  final VoidCallback? onSubmitted;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppStrings.of(context);
+
+    return TextFormField(
+      controller: controller,
+      enabled: enabled,
+      autofocus: autofocus,
+      obscureText: true,
+      decoration: InputDecoration(labelText: s.currentPassword),
+      validator: (value) => validatePassword(value, s),
+      onFieldSubmitted: onSubmitted == null ? null : (_) => onSubmitted!(),
+    );
+  }
+}
+
+class _FormError extends StatelessWidget {
+  const _FormError({required this.message});
+
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 18),
+      child: Text(
+        message,
+        style: TextStyle(
+          fontSize: 13,
+          height: 1.45,
+          color: context.palette.danger,
+        ),
+      ),
+    );
   }
 }

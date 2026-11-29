@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:i_was_here_client/agate/genome.dart';
+import 'package:i_was_here_client/i18n/app_strings.dart';
 import 'package:i_was_here_client/screens/info_screen.dart';
 
 void main() {
+  const strings = RuStrings();
+
   Future<void> pumpInfo(WidgetTester tester, Size size) async {
     await tester.binding.setSurfaceSize(size);
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -23,8 +26,16 @@ void main() {
     await pumpInfo(tester, const Size(760, 2600));
 
     for (final mutation in mutationCatalog) {
-      expect(find.text(mutation.title), findsOneWidget, reason: mutation.id);
-      expect(find.text(mutation.description), findsOneWidget, reason: mutation.id);
+      expect(
+        find.text(strings.mutationTitle(mutation.id)),
+        findsOneWidget,
+        reason: mutation.id,
+      );
+      expect(
+        find.text(strings.mutationDescription(mutation.id)),
+        findsOneWidget,
+        reason: mutation.id,
+      );
     }
     expect(tester.takeException(), isNull);
   });
@@ -33,7 +44,11 @@ void main() {
     await pumpInfo(tester, const Size(390, 2600));
 
     for (final mutation in mutationCatalog) {
-      expect(find.text(mutation.title), findsOneWidget, reason: mutation.id);
+      expect(
+        find.text(strings.mutationTitle(mutation.id)),
+        findsOneWidget,
+        reason: mutation.id,
+      );
     }
     expect(tester.takeException(), isNull);
   });

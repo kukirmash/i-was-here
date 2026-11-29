@@ -121,7 +121,13 @@ class _AgateViewState extends State<AgateView>
         fit: StackFit.expand,
         children: <Widget>[
           RepaintBoundary(
-            child: CustomPaint(painter: _StaticAgatePainter(artwork)),
+            child: CustomPaint(
+              painter: _StaticAgatePainter(artwork),
+              // Слой не меняется: подсказка разрешает движку закэшировать
+              // растр и не перерисовывать кольца и кристаллы каждый кадр.
+              isComplex: true,
+              willChange: false,
+            ),
           ),
           if (interactive)
             MouseRegion(
@@ -132,6 +138,8 @@ class _AgateViewState extends State<AgateView>
                 onPointerMove: (event) => _moveTo(event.localPosition),
                 child: CustomPaint(
                   painter: _DynamicAgatePainter(artwork, _light),
+                  isComplex: true,
+                  willChange: true,
                 ),
               ),
             ),

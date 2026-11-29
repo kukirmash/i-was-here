@@ -6,7 +6,15 @@ import 'package:http/http.dart' as http;
 import '../models/user.dart';
 
 /// Причина отказа, чтобы экраны выбирали реакцию без разбора текста.
-enum ApiErrorKind { validation, notFound, conflict, server, network }
+enum ApiErrorKind {
+  validation,
+  unauthorized,
+  forbidden,
+  notFound,
+  conflict,
+  server,
+  network,
+}
 
 class ApiException implements Exception {
   const ApiException({
@@ -31,9 +39,13 @@ class ApiException implements Exception {
 /// единственное место перевода HTTP-кодов в понятные сообщения.
 ///
 /// Бэкенд отдаёт ошибки простым текстом:
-/// 400 — `invalid request body`, `validate error`, `invalid password`,
+/// 400 — `invalid request body`, `validate error`, `password too long`,
 /// `invalid user id`, `negative or zero user id`, `invalid query params`;
-/// 404 — `not found`; 409 — `already exists`.
+/// 401 — `invalid login or password`, `unauthorized`;
+/// 403 — `invalid current password`, `forbidden`; 404 — `not found`;
+/// 409 — `already exists`.
+///
+/// Чтения публичные, поэтому [token] нужен только для `PATCH` и `DELETE`.
 class ApiClient {
   ApiClient({String? baseUrl, http.Client? httpClient})
       : _base = _stripSlash(
@@ -56,7 +68,44 @@ class ApiClient {
   final String _base;
   final http.Client _http;
 
+  /// Токен текущей сессии. `null` — гость: записи сервер отклонит `401`.
+  String? token;
+
+  /// Вызывается, когда сервер ответил `401 unauthorized` на запрос с токеном:
+  /// сессия больше не действительна, её нужно сбросить.
+  void Function()? onUnauthorized;
+
   static const Duration _timeout = Duration(seconds: 12);
+
+  // --- Аутентификация ----------------------------------------------------
+
+  /// Создаёт пользователя и сразу возвращает токен: отдельный вход не нужен.
+  Future<UserAuth> register({
+    required String login,
+    required String password,
+  }) async {
+    final json = await _request(
+      'POST',
+      '/auth/register',
+      body: <String, Object?>{'login': login, 'password': password},
+    );
+    return UserAuth.fromJson(json);
+  }
+
+  /// Проверяет пару логин/пароль и выпускает новый токен.
+  Future<UserAuth> login({
+    required String login,
+    required String password,
+  }) async {
+    final json = await _request(
+      'POST',
+      '/auth/login',
+      body: <String, Object?>{'login': login, 'password': password},
+    );
+    return UserAuth.fromJson(json);
+  }
+
+  // --- Пользователи ------------------------------------------------------
 
   Future<UserPage> listUsers({int limit = 20, int cursor = 0}) async {
     final json = await _request(
@@ -75,38 +124,24 @@ class ApiClient {
     return UserPage(users: users, nextCursor: next is num ? next.toInt() : null);
   }
 
-  Future<User> createUser({
-    required String login,
-    required String password,
-  }) async {
-    final json = await _request(
-      'POST',
-      '/users',
-      body: <String, Object?>{'login': login, 'password': password},
-    );
-    return User.fromJson(json);
-  }
-
   Future<User> getUser(int id) async {
     final json = await _request('GET', '/users/$id');
     return User.fromJson(json);
   }
 
-  /// Пустой [password] означает «не менять пароль»: бэкенд отвергает пустую
-  /// строку, поэтому поле не отправляется вовсе.
+  /// Только для владельца записи: `currPassword` проверяется сервером всегда,
+  /// даже если меняется один логин. `null` в [login] или [newPassword] —
+  /// «не менять».
   Future<User> updateUser(
     int id, {
+    required String currPassword,
     String? login,
-    String? password,
+    String? newPassword,
   }) async {
-    final body = <String, Object?>{};
+    final body = <String, Object?>{'curr_password': currPassword};
     if (login != null) body['login'] = login;
-    if (password != null && password.isNotEmpty) body['password'] = password;
-    if (body.isEmpty) {
-      throw const ApiException(
-        kind: ApiErrorKind.validation,
-        message: 'Нечего сохранять: заполните хотя бы одно поле.',
-      );
+    if (newPassword != null && newPassword.isNotEmpty) {
+      body['new_password'] = newPassword;
     }
     final json = await _request('PATCH', '/users/$id', body: body);
     return User.fromJson(json);
@@ -132,6 +167,10 @@ class ApiClient {
     Map<String, Object?>? body,
   }) async {
     final request = http.Request(method, _uri(path, query));
+    final authToken = token;
+    if (authToken != null && authToken.isNotEmpty) {
+      request.headers['Authorization'] = 'Bearer $authToken';
+    }
     if (body != null) {
       request.headers['Content-Type'] = 'application/json';
       request.body = jsonEncode(body);
@@ -167,6 +206,9 @@ class ApiClient {
       );
     }
 
+    if (response.statusCode == 401 && text == 'unauthorized' && authToken != null) {
+      onUnauthorized?.call();
+    }
     throw _mapFailure(response.statusCode, text);
   }
 
@@ -180,6 +222,36 @@ class ApiClient {
           statusCode: status,
           detail: code,
           message: _describeBadRequest(code),
+        );
+      case 401:
+        if (code == 'invalid login or password') {
+          return const ApiException(
+            kind: ApiErrorKind.unauthorized,
+            statusCode: 401,
+            message: 'Неверный логин или пароль.',
+            detail: 'invalid login or password',
+          );
+        }
+        return ApiException(
+          kind: ApiErrorKind.unauthorized,
+          statusCode: 401,
+          message: 'Сессия истекла или токен недействителен. Войдите заново.',
+          detail: code,
+        );
+      case 403:
+        if (code == 'invalid current password') {
+          return const ApiException(
+            kind: ApiErrorKind.forbidden,
+            statusCode: 403,
+            message: 'Текущий пароль указан неверно.',
+            detail: 'invalid current password',
+          );
+        }
+        return ApiException(
+          kind: ApiErrorKind.forbidden,
+          statusCode: 403,
+          message: 'Это чужой камень: изменить можно только свой.',
+          detail: code,
         );
       case 404:
         return const ApiException(
@@ -215,7 +287,7 @@ class ApiClient {
         return 'Некорректное тело запроса: проверьте JSON и типы полей.';
       case 'validate error':
         return 'Проверьте поля: логин 3–32 символа, пароль 8–64 символа.';
-      case 'invalid password':
+      case 'password too long':
         return 'Пароль длиннее 72 байт. Для кириллицы это около 36 символов.';
       case 'invalid query params':
         return 'Некорректные параметры пагинации.';
@@ -227,24 +299,4 @@ class ApiClient {
         return 'Сервер отклонил запрос.';
     }
   }
-}
-
-/// Клиентская проверка до отправки: экономит запрос и даёт точный текст.
-String? validateLogin(String? value) {
-  final login = (value ?? '').trim();
-  if (login.isEmpty) return 'Введите логин';
-  if (login.length < 3) return 'Минимум 3 символа';
-  if (login.length > 32) return 'Максимум 32 символа';
-  return null;
-}
-
-String? validatePassword(String? value, {bool required = true}) {
-  final password = value ?? '';
-  if (password.isEmpty) return required ? 'Введите пароль' : null;
-  if (password.length < 8) return 'Минимум 8 символов';
-  if (password.length > 64) return 'Максимум 64 символа';
-  if (utf8.encode(password).length > 72) {
-    return 'Пароль длиннее 72 байт: кириллица занимает 2 байта на символ';
-  }
-  return null;
 }

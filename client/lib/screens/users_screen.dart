@@ -6,17 +6,28 @@ import '../agate/agate_view.dart';
 import '../agate/genome.dart';
 import '../agate/rarity.dart';
 import '../api/api_client.dart';
+import '../i18n/app_strings.dart';
 import '../models/user.dart';
-import '../theme/palette.dart';
+import '../session/session_controller.dart';
+import '../settings/app_settings.dart';
+import '../theme/app_palette.dart';
 import '../widgets/rarity_frame.dart';
-import '../widgets/user_dialogs.dart';
+import '../widgets/settings_dialog.dart';
+import 'auth_screen.dart';
 import 'info_screen.dart';
 import 'user_detail_screen.dart';
 
+/// Галерея камней. Чтение публичное: список открыт и без входа, а кнопки
+/// правки появляются только в своём профиле.
 class UsersScreen extends StatefulWidget {
-  const UsersScreen({super.key, required this.api});
+  const UsersScreen({
+    super.key,
+    required this.session,
+    required this.settings,
+  });
 
-  final ApiClient api;
+  final SessionController session;
+  final AppSettingsController settings;
 
   @override
   State<UsersScreen> createState() => _UsersScreenState();
@@ -27,7 +38,7 @@ class _UsersScreenState extends State<UsersScreen> {
   int? _nextCursor;
   bool _loading = true;
   bool _loadingMore = false;
-  String? _error;
+  ApiException? _error;
   final Map<int, AgatePassport> _passports = <int, AgatePassport>{};
 
   AgatePassport _passportFor(User user) => _passports.putIfAbsent(
@@ -47,7 +58,7 @@ class _UsersScreenState extends State<UsersScreen> {
       _error = null;
     });
     try {
-      final page = await widget.api.listUsers();
+      final page = await widget.session.api.listUsers();
       if (!mounted) return;
       setState(() {
         _users
@@ -60,7 +71,7 @@ class _UsersScreenState extends State<UsersScreen> {
     } on ApiException catch (error) {
       if (!mounted) return;
       setState(() {
-        _error = error.message;
+        _error = error;
         _loading = false;
       });
     }
@@ -71,7 +82,7 @@ class _UsersScreenState extends State<UsersScreen> {
     if (cursor == null || _loadingMore) return;
     setState(() => _loadingMore = true);
     try {
-      final page = await widget.api.listUsers(cursor: cursor);
+      final page = await widget.session.api.listUsers(cursor: cursor);
       if (!mounted) return;
       setState(() {
         _users.addAll(page.users);
@@ -81,21 +92,51 @@ class _UsersScreenState extends State<UsersScreen> {
     } on ApiException catch (error) {
       if (!mounted) return;
       setState(() => _loadingMore = false);
-      _snack(error.message);
+      _snack(AppStrings.of(context).apiError(error));
     }
   }
 
-  Future<void> _create() async {
-    final created = await showCreateUserDialog(context, widget.api);
-    if (created == null || !mounted) return;
-    _snack('Пользователь ${created.login} создан');
+  Future<void> _openAuth({bool register = false}) async {
+    final signedIn = await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(
+        builder: (context) => AuthScreen(
+          session: widget.session,
+          startWithRegister: register,
+        ),
+      ),
+    );
+    if (!mounted || signedIn != true) return;
+    final strings = AppStrings.of(context);
+    final login = widget.session.user?.login;
+    _snack(login == null
+        ? strings.signedIn
+        : strings.signedInAs(login));
     await _reload();
+  }
+
+  void _openMyStone() {
+    final user = widget.session.user;
+    if (user == null) {
+      _openAuth();
+      return;
+    }
+    Navigator.of(context)
+        .push<void>(
+          MaterialPageRoute<void>(
+            builder: (context) =>
+                UserDetailScreen(session: widget.session, user: user),
+          ),
+        )
+        .then((_) {
+      if (mounted) _reload();
+    });
   }
 
   Future<void> _open(User user) async {
     await Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
-        builder: (context) => UserDetailScreen(api: widget.api, user: user),
+        builder: (context) =>
+            UserDetailScreen(session: widget.session, user: user),
       ),
     );
     if (mounted) await _reload();
@@ -107,6 +148,8 @@ class _UsersScreenState extends State<UsersScreen> {
     );
   }
 
+  void _openSettings() => showSettingsDialog(context, widget.settings);
+
   void _snack(String message) {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
@@ -115,13 +158,38 @@ class _UsersScreenState extends State<UsersScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final strings = AppStrings.of(context);
+    final palette = context.palette;
+
     return Scaffold(
       appBar: AppBar(
         title: const Text('I WAS HERE'),
         actions: <Widget>[
+          IconButton(
+            onPressed: _openSettings,
+            tooltip: strings.navSettings,
+            icon: const Icon(Icons.tune),
+          ),
+          const SizedBox(width: 4),
           TextButton(
             onPressed: _openInfo,
-            child: const Text('ИНФОРМАЦИЯ'),
+            child: Text(strings.navInfo),
+          ),
+          const SizedBox(width: 8),
+          ListenableBuilder(
+            listenable: widget.session,
+            builder: (context, _) {
+              if (widget.session.isSignedIn) {
+                return TextButton(
+                  onPressed: _openMyStone,
+                  child: Text(strings.navMyStone),
+                );
+              }
+              return TextButton(
+                onPressed: () => _openAuth(),
+                child: Text(strings.navSignIn),
+              );
+            },
           ),
           const SizedBox(width: 16),
         ],
@@ -132,14 +200,15 @@ class _UsersScreenState extends State<UsersScreen> {
           child: AnimatedSwitcher(
             duration: const Duration(milliseconds: 240),
             switchInCurve: Curves.easeOut,
-            child: _buildBody(),
+            child: _buildBody(strings),
           ),
         ),
       ),
+      backgroundColor: palette.background,
     );
   }
 
-  Widget _buildBody() {
+  Widget _buildBody(AppStrings strings) {
     if (_loading) {
       return const Center(
         key: ValueKey('loading'),
@@ -151,20 +220,27 @@ class _UsersScreenState extends State<UsersScreen> {
     if (error != null) {
       return _StateView(
         key: const ValueKey('error'),
-        title: 'Не удалось загрузить',
-        message: error,
-        actionLabel: 'Повторить',
+        title: strings.loadFailedTitle,
+        message: strings.apiError(error),
+        actionLabel: strings.retry,
         onAction: _reload,
       );
     }
 
     if (_users.isEmpty) {
-      return _StateView(
-        key: const ValueKey('empty'),
-        title: 'Пока пусто',
-        message: 'Первый камень появится, когда кто-то зарегистрируется.',
-        actionLabel: 'Создать камень',
-        onAction: _create,
+      return ListenableBuilder(
+        listenable: widget.session,
+        builder: (context, _) {
+          final signedIn = widget.session.isSignedIn;
+          return _StateView(
+            key: const ValueKey('empty'),
+            title: strings.emptyTitle,
+            message: strings.emptyMessage,
+            actionLabel: signedIn ? strings.refresh : strings.createStone,
+            onAction:
+                signedIn ? _reload : () => _openAuth(register: true),
+          );
+        },
       );
     }
 
@@ -182,7 +258,22 @@ class _UsersScreenState extends State<UsersScreen> {
 
           return CustomScrollView(
             slivers: <Widget>[
-              SliverToBoxAdapter(child: _Header(onCreate: _create)),
+              SliverToBoxAdapter(
+                child: ListenableBuilder(
+                  listenable: widget.session,
+                  builder: (context, _) {
+                    final signedIn = widget.session.isSignedIn;
+                    return _Header(
+                      actionLabel:
+                          signedIn ? strings.myStone : strings.createStone,
+                      onAction: signedIn
+                          ? _openMyStone
+                          : () => _openAuth(register: true),
+                      strings: strings,
+                    );
+                  },
+                ),
+              ),
               SliverToBoxAdapter(
                 child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: horizontal),
@@ -198,6 +289,7 @@ class _UsersScreenState extends State<UsersScreen> {
                           child: _StonePlate(
                             user: user,
                             passport: _passportFor(user),
+                            isOwner: widget.session.isOwner(user.id),
                             onTap: () => _open(user),
                           ),
                         ),
@@ -217,7 +309,7 @@ class _UsersScreenState extends State<UsersScreen> {
                             )
                           : TextButton(
                               onPressed: _loadMore,
-                              child: const Text('ПОКАЗАТЬ ЕЩЁ'),
+                              child: Text(strings.showMore),
                             ),
                     ),
                   ),
@@ -232,9 +324,15 @@ class _UsersScreenState extends State<UsersScreen> {
 }
 
 class _Header extends StatelessWidget {
-  const _Header({required this.onCreate});
+  const _Header({
+    required this.actionLabel,
+    required this.onAction,
+    required this.strings,
+  });
 
-  final VoidCallback onCreate;
+  final String actionLabel;
+  final VoidCallback onAction;
+  final AppStrings strings;
 
   @override
   Widget build(BuildContext context) {
@@ -245,7 +343,7 @@ class _Header extends StatelessWidget {
       child: Column(
         children: <Widget>[
           Text(
-            'Срез Агата',
+            strings.galleryTitle,
             textAlign: TextAlign.center,
             style: theme.textTheme.displayLarge,
           ),
@@ -253,17 +351,15 @@ class _Header extends StatelessWidget {
           ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 560),
             child: Text(
-              'Агат — слоистый халцедон: концентрические полосы, тонкие '
-              'переливы и кристаллическая сердцевина. Каждый срез здесь '
-              'рождается из момента регистрации и не повторяется.',
+              strings.galleryDescription,
               textAlign: TextAlign.center,
               style: theme.textTheme.bodySmall?.copyWith(fontSize: 13.5),
             ),
           ),
           const SizedBox(height: 30),
           FilledButton(
-            onPressed: onCreate,
-            child: const Text('Создать камень'),
+            onPressed: onAction,
+            child: Text(actionLabel),
           ),
         ],
       ),
@@ -275,11 +371,15 @@ class _StonePlate extends StatefulWidget {
   const _StonePlate({
     required this.user,
     required this.passport,
+    required this.isOwner,
     required this.onTap,
   });
 
   final User user;
   final AgatePassport passport;
+
+  /// Свой камень подписан прямо в сетке: видно без открытия профиля.
+  final bool isOwner;
   final VoidCallback onTap;
 
   @override
@@ -292,6 +392,8 @@ class _StonePlateState extends State<_StonePlate> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final palette = context.palette;
+    final strings = AppStrings.of(context);
     final level = rarityLevel(widget.passport);
 
     return MouseRegion(
@@ -303,7 +405,7 @@ class _StonePlateState extends State<_StonePlate> {
         onTap: widget.onTap,
         child: RarityFrame(
           level: level,
-          padding: const EdgeInsets.fromLTRB(10, 12, 10, 8),
+          padding: const EdgeInsets.fromLTRB(10, 12, 10, 6),
           child: Column(
             children: <Widget>[
               Expanded(
@@ -333,7 +435,9 @@ class _StonePlateState extends State<_StonePlate> {
               AnimatedDefaultTextStyle(
                 duration: const Duration(milliseconds: 180),
                 style: theme.textTheme.labelLarge!.copyWith(
-                  color: _hover ? Palette.accent : Palette.body,
+                  color: _hover || widget.isOwner
+                      ? palette.accent
+                      : palette.body,
                 ),
                 child: Text(
                   widget.user.login,
@@ -342,6 +446,17 @@ class _StonePlateState extends State<_StonePlate> {
                   textAlign: TextAlign.center,
                 ),
               ),
+              if (widget.isOwner) ...<Widget>[
+                const SizedBox(height: 2),
+                Text(
+                  strings.ownerBadge,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: palette.accent,
+                    fontSize: 9,
+                    letterSpacing: 2,
+                  ),
+                ),
+              ],
             ],
           ),
         ),
@@ -376,7 +491,11 @@ class _StateView extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
-              Text(title, textAlign: TextAlign.center, style: theme.textTheme.headlineSmall),
+              Text(
+                title,
+                textAlign: TextAlign.center,
+                style: theme.textTheme.headlineSmall,
+              ),
               const SizedBox(height: 12),
               Text(
                 message,
